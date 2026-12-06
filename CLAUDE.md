@@ -32,6 +32,12 @@ not apply here.
 - The build compiles `7z.so` from the 7-Zip submodule into the build's `lib/` (foundation `zip/zip.cmake`), with `make`
   and one job per CPU whatever `--parallel` says; it needs an assembler that knows the SHA-512 instructions, or gcc-12.
 - Debug builds keep symbols; everything else is stripped (`CMakeLists.txt`).
+- Optional, and used by the VS Code configure tasks: ccache and mold (`apt install ccache mold`). Add
+  `-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache` and `-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold`
+  (also `_SHARED_` and `_MODULE_LINKER_FLAGS`; CMake 3.28 has no `CMAKE_LINKER_TYPE`). Switching an existing build folder
+  over changes every command line, so its next build recompiles everything once.
+- Memory, not CPU, limits parallel jobs. `ut_logic` (and `LogicFactoryTest.cpp` in Debug) needs 1.2–3.3 GB per compile:
+  build the apps first (`--target FLibrary opds`), then `ut_logic gui_tests` with few jobs, then the rest.
 - `.clang-format` needs clang-format 21 or newer (older versions reject the file; `pipx install clang-format` gives a
   current one). About 100 files already drift from the style on `develop`; do not mass-reformat. Format only changed
   lines: `git clang-format origin/develop -- <files>`.

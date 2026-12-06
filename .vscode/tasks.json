@@ -21,7 +21,10 @@
                 "-DQt6_DIR=${env:HOME}/Qt/6.11.1/gcc_64/lib/cmake/Qt6",
                 "-DNPM_EXECUTABLE=/usr/bin/npm",
                 "-DCPACK_GENERATOR=TXZ",
-                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+                "-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+                "-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold", "-DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold",
+                "-DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=mold"
             ],
             "problemMatcher": []
         },
@@ -50,7 +53,10 @@
                 "-DCMAKE_BUILD_TYPE=Debug",
                 "-DQt6_DIR=${env:HOME}/Qt/6.11.1/gcc_64/lib/cmake/Qt6",
                 "-DNPM_EXECUTABLE=/usr/bin/npm",
-                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+                "-DCMAKE_C_COMPILER_LAUNCHER=ccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+                "-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold", "-DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold",
+                "-DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=mold"
             ],
             "problemMatcher": []
         },
