@@ -3,6 +3,8 @@
 #  - query parameters must not be able to change the SQL text (OPDS and ReactApp book lists)
 #  - with a password set, every route that serves library data requires it
 #  - the fixture's awkward data (author nicknames, an ePub), search, and the format and encoding of downloads
+#  - collections set on the command line or switched in the web interface are the ones served; a collection that
+#    cannot be created, or whose creation is interrupted, stops opds cleanly
 #
 # Usage: http_test.sh <build dir>
 # Needs: curl, python3, and a built opds binary in <build dir>/bin.
@@ -112,6 +114,18 @@ book_id()
 	python3 -I -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("select BookID from Books where Title = ?", (sys.argv[2],)).fetchone()[0])' "$work/test.db" "$1"
 }
 
+# current_collection: the id of the active collection in the settings
+current_collection()
+{
+	python3 -I -c 'import configparser, sys; c = configparser.ConfigParser(interpolation=None); c.read(sys.argv[1]); print(c["Collections"]["current"])' "$conf"
+}
+
+# served_collection: the name of the collection the server serves (the title of the OPDS root feed)
+served_collection()
+{
+	curl -s --max-time 5 "$base/opds" | grep -oE '<title>[^<]*</title>' | head -1 | sed -E 's#</?title>##g'
+}
+
 report()
 {
 	checks=$((checks + 1))
@@ -212,7 +226,7 @@ report "OpenSearch link uses the address the client called" \
 	"$(grep -qF "template=\"$base/opds/search?q={searchTerms}\"" <<<"$opensearch" && echo ok)" "got: $opensearch"
 
 # Switching the collection while other requests run must neither crash nor deadlock the server
-collection_id=$(python3 -I -c 'import configparser, sys; c = configparser.ConfigParser(interpolation=None); c.read(sys.argv[1]); print(c["Collections"]["current"])' "$conf")
+collection_id=$(current_collection)
 pids=()
 for _ in $(seq 1 20); do
 	curl -s --max-time 30 -o /dev/null "$base/opds/Books?Authors=$author_id" &
@@ -222,6 +236,26 @@ for _ in $(seq 1 20); do
 done
 wait "${pids[@]}"
 check_body "books still listed after concurrent collection switches" "/opds/Books?Authors=$author_id" "First Test Book" present
+
+# A switch to another collection in the web interface restarts the server, which then serves that collection.
+# Starting with --name also covers creating a collection and making an existing one active at start-up.
+stop_server
+start_server --name second --database "$work/second.db" --archives "$work/archives"
+second_id=$(current_collection)
+report "a collection created at start-up is served" "$([ "$(served_collection)" = second ] && echo ok)" "serves '$(served_collection)'"
+stop_server
+start_server --name test
+report "a collection made active at start-up is served" "$([ "$(served_collection)" = test ] && echo ok)" "serves '$(served_collection)'"
+check_status "a switch to an unknown collection is answered" 200 "/web/collection?id=00000000000000000000000000000000"
+report "a switch to an unknown collection keeps the active one" "$([ "$(current_collection)" = "$collection_id" ] && echo ok)" "the active collection is now $(current_collection)"
+check_status "a switch to the second collection is answered" 200 "/web/collection?id=$second_id"
+served=
+for _ in $(seq 1 60); do
+	served=$(served_collection)
+	[ "$served" = second ] && break
+	sleep 0.5
+done
+report "after a switch in the web interface the server serves that collection" "$([ "$served" = second ] && echo ok)" "serves '$served' 30 s later"
 
 stop_server
 
@@ -263,6 +297,36 @@ report "assets cannot reach files outside the web app folder" \
 	"$([ "$traversal" != 200 ] && ! grep -q 'Permission is hereby granted' "$work/response" && echo ok)" "got $traversal: $(head -c 120 "$work/response")"
 
 stop_server
+
+#..............................................................................
+echo "Collection creation that fails or is interrupted (no HTTP)"
+
+log="$TMPDIR/HomeCompa.opds.log"
+
+# A database in a folder that does not exist: opds must stop with an error instead of waiting forever
+(cd "$build/bin" && exec timeout 30 ./opds --name broken --database "$work/missing/broken.db" --archives "$work/archives") >>"$work/server.out" 2>&1
+rc=$?
+report "opds stops when the collection database cannot be written" "$([ "$rc" = 1 ] && echo ok)" "exit code $rc (124: still waiting after 30 s)"
+report "the log says why" "$(grep -q 'No write access to .*broken.db' "$log" && grep -q 'Collection could not be created' "$log" && echo ok)" "see $log"
+
+# Ctrl+C while a big collection is being created: opds stops the import and waits for it before it exits. Without that
+# the process exits under the running import, which may crash, and the import task never logs that it finished.
+python3 -I -B "$here/make_fixture.py" "$work/big" --books 300000 || exit 1
+big=$(mktemp -d "$work/big.XXXXXX")
+mkdir -p "$big/config/HomeCompa" "$big/tmp"
+(cd "$build/bin" && XDG_CONFIG_HOME="$big/config" TMPDIR="$big/tmp" exec ./opds --name big --database "$work/big.db" --archives "$work/big") >>"$work/server.out" 2>&1 &
+big_pid=$!
+big_log="$big/tmp/HomeCompa.opds.log"
+for _ in $(seq 1 120); do
+	grep -q 'parsing .*test.inpx started' "$big_log" 2>/dev/null && break
+	sleep 0.25
+done
+kill -INT "$big_pid"
+wait "$big_pid"
+rc=$?
+report "Ctrl+C during collection creation stops the import and opds" \
+	"$([ "$rc" = 1 ] && grep -q 'Collection creation interrupted' "$big_log" && grep -q 'Create collection finished' "$big_log" && echo ok)" \
+	"exit code $rc (0: the import had finished before the signal; 139: crashed on exit); see $big_log"
 
 #..............................................................................
 echo

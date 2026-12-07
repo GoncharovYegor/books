@@ -1,7 +1,8 @@
 """Writes a tiny book archive and its INPX index for the OPDS server and GUI tests.
 
-Usage: python3 make_fixture.py <archive folder> [--update]
-  --update  adds one more archive with one more book, as a daily update does, and indexes every archive
+Usage: python3 make_fixture.py <archive folder> [--update] [--books N]
+  --update   adds one more archive with one more book, as a daily update does, and indexes every archive
+  --books N  adds N generated books with a minimal body, for a collection large enough that creating it takes seconds
 """
 
 import base64
@@ -150,13 +151,27 @@ def epub(author: str, title: str, lang: str) -> bytes:
     return data.getvalue()
 
 
-def write_archive(folder: Path, archive_name: str, books: list, first_lib_id: int) -> str:
-    """Writes the archive and returns the text of its .inp file."""
+def generated_archives(count: int, first_lib_id: int, per_archive: int = 25000) -> list:
+    """Archives of generated books, numbered on from first_lib_id."""
+    genres = ["sf", "det_classic", "prose_classic", "sci_history"]
+    archives = []
+    for start in range(first_lib_id, first_lib_id + count, per_archive):
+        end = min(start + per_archive, first_lib_id + count)
+        books = [(f"g{i}.fb2", f"Author{i % 997},Name{i % 13},", f"Generated {i}", genres[i % 4], f"Series{i % 101}", i % 7 + 1, "en", "") for i in range(start, end)]
+        archives.append((f"fb2-{start:06}-{end - 1:06}", books))
+    return archives
+
+
+def write_archive(folder: Path, archive_name: str, books: list, first_lib_id: int, minimal: bool = False) -> str:
+    """Writes the archive and returns the text of its .inp file. A minimal book body is enough for the INPX import."""
     lines = []
     with zipfile.ZipFile(folder / f"{archive_name}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for lib_id, (file, author, title, genre, series, number, lang, keywords) in enumerate(books, start=first_lib_id):
             ext = Path(file).suffix[1:]
-            body = epub(author, title, lang) if ext == "epub" else fb2(file, author, title, genre, series, number, lang)
+            if minimal:
+                body = b"<FictionBook/>"
+            else:
+                body = epub(author, title, lang) if ext == "epub" else fb2(file, author, title, genre, series, number, lang)
             archive.writestr(entry(file), body)
             fields = [f"{author}:", f"{genre}:", title, series or "", str(number or ""), Path(file).stem, str(len(body)), str(lib_id), "0", ext, "2026-01-01", lang, "0", keywords]
             lines.append(FIELDS_SEPARATOR.join(fields) + FIELDS_SEPARATOR)
@@ -172,6 +187,11 @@ def main() -> None:
     lib_id = 1
     for name, books in ARCHIVES + ([UPDATE_ARCHIVE] if update else []):
         inp[name] = write_archive(folder, name, books, lib_id)
+        lib_id += len(books)
+
+    generated = int(sys.argv[sys.argv.index("--books") + 1]) if "--books" in sys.argv[2:] else 0
+    for name, books in generated_archives(generated, lib_id):
+        inp[name] = write_archive(folder, name, books, lib_id, minimal=True)
         lib_id += len(books)
 
     with zipfile.ZipFile(folder / "test.inpx", "w", zipfile.ZIP_DEFLATED) as inpx:
